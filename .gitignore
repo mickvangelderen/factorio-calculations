@@ -1,4 +1,4 @@
-
 /target/
+/script-output/
 **/*.rs.bk
 Cargo.lock

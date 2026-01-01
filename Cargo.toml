@@ -2,6 +2,11 @@
 name = "factorio-calculations"
 version = "0.1.0"
 authors = ["Mick van Gelderen <mickvangelderen@gmail.com>"]
+edition = "2024"
 
 [dependencies]
 rulinalg = "*"
+
+[workspace]
+members = [".", "json-schema-to-rust", "json-schema-meta-schema", "process-script-output"]
+resolver = "3"

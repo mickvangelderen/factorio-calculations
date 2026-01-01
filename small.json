@@ -1,0 +1,30 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://example.com/comparator-schema.json",
+    "title": "Comparator Example Schema",
+    "description": "A schema demonstrating the use of ComparatorString.",
+    "type": "object",
+    "properties": {
+      "comparator": {
+        "$ref": "#/$defs/ComparatorString"
+      }
+    },
+    "required": ["comparator"],
+    "$defs": {
+      "ComparatorString": {
+        "description": "https://lua-api.factorio.com/stable/types/ComparatorString.html",
+        "anyOf": [
+          { "type": "string", "const": "=" },
+          { "type": "string", "const": ">" },
+          { "type": "string", "const": "<" },
+          { "type": "string", "const": "\u2265" },
+          { "type": "string", "const": ">=" },
+          { "type": "string", "const": "\u2264" },
+          { "type": "string", "const": "<=" },
+          { "type": "string", "const": "\u2260" },
+          { "type": "string", "const": "!=" }
+        ]
+      }
+    }
+  }
+  

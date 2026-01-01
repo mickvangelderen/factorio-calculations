@@ -1,0 +1,10 @@
+[package]
+name = "json-schema-to-rust"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.100"
+indexmap = { version = "2.12.1", features = ["serde"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.148", features = ["preserve_order"] }
