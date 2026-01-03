@@ -1,12 +1,16 @@
+use std::rc::Rc;
+
 /// Hand-written definitions to bootstrap parsing the json schema meta schemas.
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+pub type Schema = Rc<SchemaInner>;
+
 /// A JSON Schema (Draft 2019-09) is either a boolean schema or an object schema.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
-pub enum Schema {
+pub enum SchemaInner {
     Bool(bool),
     Object(ObjectSchema),
 }
@@ -23,7 +27,7 @@ pub enum Dependency {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Items {
-    Schema(Box<Schema>),
+    Schema(Schema),
     SchemaArray(Vec<Schema>),
 }
 

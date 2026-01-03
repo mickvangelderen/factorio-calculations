@@ -1,120 +1,94 @@
-mod bootstrap;
-mod codegen;
+use std::{collections::{BTreeSet, HashSet}, rc::Rc};
+use anyhow::Result;
+// Generated from JSON Schema meta-schema Draft 2019-09
+// https://json-schema.org/draft/2019-09/schema
 
-use std::path::PathBuf;
-use std::fs;
-
-use reqwest::Client;
-use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
-use http_cache_reqwest::{Cache, CacheMode, CACacheManager, HttpCache, HttpCacheOptions};
-use anyhow::{Result, Context};
-use bootstrap::{Schema, ObjectSchema};
 use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
-    let client = ClientBuilder::new(Client::new())
-        .with(Cache(HttpCache {
-          mode: CacheMode::Default,
-          manager: CACacheManager::new(PathBuf::from(".cache"), false),
-          options: HttpCacheOptions::default(),
-        }))
-        .build();
+mod bootstrap;
+pub mod constraints;
+use bootstrap::*;
 
-    let base_url = "https://json-schema.org/draft/2019-09/";
+// struct File {
+//     anchor_to_schema: IndexMap<String, Schema>,
+//     ref_to_schema: IndexMap<String, Schema>,
+// }
 
-    // Fetch the main schema
-    println!("Fetching main schema...");
-    let main_schema = fetch_schema(&client, &format!("{}schema", base_url)).await?;
+// impl Document {
+//     pub fn new(root: Schema) -> {
 
-    // Extract the $ref URLs from allOf
-    let refs_to_fetch = if let Schema::Object(obj) = &main_schema {
-        obj.all_of.as_ref()
-            .map(|schemas| {
-                schemas.iter()
-                    .filter_map(|s| {
-                        if let Schema::Object(o) = s {
-                            o.r#ref.clone()
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    } else {
-        vec![]
-    };
+//     }
+// }
 
-    println!("Found {} vocabulary schemas to fetch\n", refs_to_fetch.len());
-
-    // Fetch all vocabulary schemas and collect their properties and $defs
-    let mut all_properties: IndexMap<String, Schema> = IndexMap::new();
-    let mut all_defs: IndexMap<String, Schema> = IndexMap::new();
-
-    for ref_url in refs_to_fetch {
-        let full_url = format!("{}{}", base_url, ref_url);
-        println!("Fetching: {}", full_url);
-
-        let vocab_schema = fetch_schema(&client, &full_url).await?;
-
-        if let Schema::Object(obj) = vocab_schema {
-            if let Some(properties) = obj.properties {
-                println!("  Found {} properties", properties.len());
-                all_properties.extend(properties);
+fn collect(anchor_to_schema: &mut IndexMap<String, Schema>, ref_to_schema: &mut IndexMap<String, Schema>, path: String, node: &Schema) {
+    ref_to_schema.insert(path.clone(), Rc::clone(node));
+    match &**node {
+        SchemaInner::Bool(value) => {},
+        SchemaInner::Object(schema) => {
+            if let Some(properties) = schema.properties.as_ref() {
+                for (key, schema) in properties {
+                    collect(anchor_to_schema, ref_to_schema, format!("{path}/properties/{key}"), schema);
+                }
             }
-            if let Some(defs) = obj.defs {
-                println!("  Found {} $defs", defs.len());
-                all_defs.extend(defs);
+
+            if let Some(defs) = schema.defs.as_ref() {
+                for (key, schema) in defs {
+                    collect(anchor_to_schema, ref_to_schema, format!("{path}/$defs/{key}"), schema);
+                }
             }
-        }
+
+            if let Some(defs) = schema.definitions.as_ref() {
+                for (key, schema) in defs {
+                    collect(anchor_to_schema, ref_to_schema, format!("{path}/definitions/{key}"), schema);
+                }
+            }
+
+            if let Some(defs) = schema.dependencies.as_ref() {
+                for (key, dep) in defs {
+                    match dep {
+                        Dependency::Schema(schema) => {
+                            collect(anchor_to_schema, ref_to_schema, format!("{path}/$defs/{key}"), schema);
+                        },
+                        Dependency::StringArray(items) => todo!("handle {items:?}"),
+                    }
+                }
+            }
+
+            if let Some(all_of) = schema.all_of.as_ref() {
+                for (index, schema) in all_of.iter().enumerate() {
+                    collect(anchor_to_schema, ref_to_schema, format!("{path}/allOf/{index}"), schema);
+                }
+            }
+
+            if let Some(any_of) = schema.any_of.as_ref() {
+                for (index, schema) in any_of.iter().enumerate() {
+                    collect(anchor_to_schema, ref_to_schema, format!("{path}/anyOf/{index}"), schema);
+                }
+            }
+
+            if let Some(one_of) = schema.one_of.as_ref() {
+                for (index, schema) in one_of.iter().enumerate() {
+                    collect(anchor_to_schema, ref_to_schema, format!("{path}/oneOf/{index}"), schema);
+                }
+            }
+        },
     }
-
-    // Also add properties and $defs from the main schema
-    if let Schema::Object(obj) = &main_schema {
-        if let Some(properties) = &obj.properties {
-            println!("\nAdding {} properties from main schema", properties.len());
-            all_properties.extend(properties.clone());
-        }
-        if let Some(defs) = &obj.defs {
-            println!("Adding {} $defs from main schema", defs.len());
-            all_defs.extend(defs.clone());
-        }
-    }
-
-    println!("\n=== Total Properties: {} ===", all_properties.len());
-    println!("=== Total $defs: {} ===\n", all_defs.len());
-
-    // Generate the Rust type definitions
-    generate_types(&all_properties, &all_defs)?;
-
-    Ok(())
 }
 
-async fn fetch_schema(client: &ClientWithMiddleware, url: &str) -> Result<Schema> {
-    let contents = client
-        .get(url)
-        .send()
-        .await
-        .context(format!("Failed to fetch {}", url))?
-        .text()
-        .await?;
 
-    serde_json::from_str(&contents)
-        .context(format!("Failed to parse schema from {}", url))
-}
+fn main() -> Result<()> {
+    let contents = std::fs::read_to_string("json-schema-to-rust/factorio-data-raw-json-schema.full.json")?;
+    let root: Schema = serde_json::from_str(&contents)?;
 
-fn generate_types(properties: &IndexMap<String, Schema>, defs: &IndexMap<String, Schema>) -> Result<()> {
-    println!("Generating Rust type definitions...\n");
-
-    let generated_code = codegen::generate_rust_code(properties, defs)?;
-
-    let output_path = "src/generated.rs";
-    fs::write(output_path, &generated_code)
-        .context(format!("Failed to write generated code to {}", output_path))?;
-
-    println!("✓ Generated type definitions written to {}", output_path);
-    println!("  {} lines of code", generated_code.lines().count());
-
+    let mut anchor_to_schema: IndexMap<String, Schema> = Default::default();
+    let mut ref_to_schema: IndexMap<String, Schema> = Default::default();
+    
+    collect(&mut anchor_to_schema, &mut ref_to_schema, "#".to_owned(), &root);
+    
+    println!("{:#?}", anchor_to_schema.keys());
+    println!("{:#?}", ref_to_schema.keys());
+    
     Ok(())
 }
